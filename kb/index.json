@@ -1,0 +1,122 @@
+[
+ {
+  "id": "KB-001",
+  "title": "Totals are inflated after joining a second one-to-many table",
+  "symptom": "SUM of order amount is double (or more) than expected after I joined another table such as addresses. Duplicate rows, wrong totals, inflated numbers.",
+  "cause": "Join fan-out: each order row is repeated once per matching address row, so SUM counts it multiple times.",
+  "prevention": "Check row counts before and after every join. Aggregate in a subquery before joining, or drop joins you do not need.",
+  "keywords": "join duplicate rows inflated sum wrong total double count fan-out one-to-many",
+  "bad": "SELECT c.name, SUM(o.amount) FROM customers c JOIN orders o ON o.customer_id=c.id JOIN addresses a ON a.customer_id=c.id WHERE c.id=1 GROUP BY c.name",
+  "fix": "SELECT c.name, SUM(o.amount) FROM customers c JOIN orders o ON o.customer_id=c.id WHERE c.id=1 GROUP BY c.name",
+  "bad_out": "OK: [('Customer 1', 10728.08)]",
+  "fix_out": "OK: [('Customer 1', 5364.04)]"
+ },
+ {
+  "id": "KB-002",
+  "title": "WHERE column = NULL returns no rows",
+  "symptom": "Searching for customers with a missing email returns zero rows even though blank emails exist.",
+  "cause": "NULL means unknown, so = NULL is never true. NULL needs the IS NULL operator.",
+  "prevention": "Always use IS NULL / IS NOT NULL. Use COALESCE to substitute defaults.",
+  "keywords": "null comparison equals null is null missing empty blank value no rows",
+  "bad": "SELECT COUNT(*) FROM customers WHERE email = NULL",
+  "fix": "SELECT COUNT(*) FROM customers WHERE email IS NULL",
+  "bad_out": "OK: [(0,)]",
+  "fix_out": "OK: [(8,)]"
+ },
+ {
+  "id": "KB-003",
+  "title": "NOT IN subquery returns zero rows because of a NULL",
+  "symptom": "Finding customers who never ordered with NOT IN returns 0 rows, but I know such customers exist.",
+  "cause": "orders.customer_id contains NULLs. x NOT IN (..., NULL) evaluates to unknown, so no row qualifies.",
+  "prevention": "Prefer NOT EXISTS over NOT IN for subqueries on nullable columns, or filter NULLs inside the subquery.",
+  "keywords": "not in subquery null zero rows customers without orders never ordered empty result",
+  "bad": "SELECT COUNT(*) FROM customers WHERE id NOT IN (SELECT customer_id FROM orders)",
+  "fix": "SELECT COUNT(*) FROM customers c WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id=c.id)",
+  "bad_out": "OK: [(0,)]",
+  "fix_out": "OK: [(50,)]"
+ },
+ {
+  "id": "KB-004",
+  "title": "INNER JOIN silently drops rows that have no match",
+  "symptom": "Report is missing customers who never placed an order; the customer count is lower than the customers table.",
+  "cause": "INNER JOIN keeps only rows with matches on both sides, so customers without orders disappear.",
+  "prevention": "Use LEFT JOIN when the left table must be fully preserved, and compare counts against the source table.",
+  "keywords": "inner join left join missing rows dropped records report incomplete no match",
+  "bad": "SELECT COUNT(DISTINCT c.id) FROM customers c JOIN orders o ON o.customer_id=c.id",
+  "fix": "SELECT COUNT(DISTINCT c.id) FROM customers c LEFT JOIN orders o ON o.customer_id=c.id",
+  "bad_out": "OK: [(150,)]",
+  "fix_out": "OK: [(200,)]"
+ },
+ {
+  "id": "KB-005",
+  "title": "Error: misuse of aggregate function in WHERE",
+  "symptom": "Query fails with 'misuse of aggregate' when I filter on COUNT(*) in the WHERE clause.",
+  "cause": "WHERE filters rows before grouping, so aggregates are not available there. Group filters belong in HAVING.",
+  "prevention": "Row conditions go in WHERE; conditions on COUNT/SUM/AVG go in HAVING.",
+  "keywords": "aggregate where having count group by error misuse filter groups more than one",
+  "bad": "SELECT customer_id, COUNT(*) FROM orders WHERE COUNT(*) > 25 GROUP BY customer_id",
+  "fix": "SELECT customer_id, COUNT(*) FROM orders GROUP BY customer_id HAVING COUNT(*) > 25 LIMIT 3",
+  "bad_out": "ERROR: misuse of aggregate: COUNT()",
+  "fix_out": "OK: [(4, 26), (27, 26), (29, 26)]"
+ },
+ {
+  "id": "KB-006",
+  "title": "UNIQUE constraint failed on insert",
+  "symptom": "Cannot insert a customer: UNIQUE constraint failed on email. Duplicate entry error.",
+  "cause": "A row with the same value already exists in a column protected by a UNIQUE constraint.",
+  "prevention": "Check existence first, or use an upsert (ON CONFLICT) so retries are safe.",
+  "keywords": "unique constraint duplicate key insert fails already exists email duplicate entry integrity",
+  "bad": "INSERT INTO customers(name,email,city) VALUES('Test','user1@example.com','Pune')",
+  "fix": "INSERT INTO customers(name,email,city) VALUES('Test','user1@example.com','Pune') ON CONFLICT(email) DO NOTHING",
+  "bad_out": "ERROR: UNIQUE constraint failed: customers.email",
+  "fix_out": "OK: 0 row(s) affected"
+ },
+ {
+  "id": "KB-007",
+  "title": "FOREIGN KEY constraint failed when adding a child row",
+  "symptom": "Inserting an order fails with FOREIGN KEY constraint failed.",
+  "cause": "The order references a customer_id that does not exist in the parent customers table.",
+  "prevention": "Insert parent rows first, validate IDs before inserting, and keep foreign keys enforced.",
+  "keywords": "foreign key constraint failed insert child parent missing reference orphan integrity",
+  "bad": "INSERT INTO orders(customer_id,amount,status,created_at) VALUES(9999,10,'new','2024-01-01')",
+  "fix": "INSERT INTO orders(customer_id,amount,status,created_at) VALUES(9999,10,'new','2024-01-01')",
+  "bad_out": "ERROR: FOREIGN KEY constraint failed",
+  "fix_out": "OK: 1 row(s) affected"
+ },
+ {
+  "id": "KB-008",
+  "title": "Slow query doing a full table scan (missing index)",
+  "symptom": "Looking up orders for one customer is very slow. Query plan shows a full table scan.",
+  "cause": "No index exists on the filtered column, so the database reads every row.",
+  "prevention": "Index columns used in WHERE, JOIN and ORDER BY. Check the plan with EXPLAIN before and after.",
+  "keywords": "slow query performance full table scan index missing explain speed lookup",
+  "bad": "EXPLAIN QUERY PLAN SELECT * FROM orders WHERE customer_id=42",
+  "fix": "EXPLAIN QUERY PLAN SELECT * FROM orders WHERE customer_id=42",
+  "bad_out": "OK: SCAN orders",
+  "fix_out": "OK: SEARCH orders USING INDEX idx_orders_customer (customer_id=?)"
+ },
+ {
+  "id": "KB-009",
+  "title": "Error: ambiguous column name after a join",
+  "symptom": "Query fails with 'ambiguous column name: id' after joining two tables.",
+  "cause": "Both tables have a column called id and the query does not say which one is meant.",
+  "prevention": "Always qualify columns with a table alias (c.id, o.id) in multi-table queries.",
+  "keywords": "ambiguous column name join id error which table alias qualify",
+  "bad": "SELECT id, name, amount FROM customers c JOIN orders o ON o.customer_id=c.id LIMIT 3",
+  "fix": "SELECT c.id, c.name, o.amount FROM customers c JOIN orders o ON o.customer_id=c.id LIMIT 3",
+  "bad_out": "ERROR: ambiguous column name: id",
+  "fix_out": "OK: [(32, 'Customer 32', 66.52), (124, 'Customer 124', 162.81), (88, 'Customer 88', 372.77)]"
+ },
+ {
+  "id": "KB-010",
+  "title": "database is locked (concurrent writers)",
+  "symptom": "Second user or script gets 'database is locked' when writing while another write is open.",
+  "cause": "One connection holds an open write transaction, and the other waits for it with no timeout.",
+  "prevention": "Keep transactions short and commit promptly. Set a busy timeout and consider WAL mode (PRAGMA journal_mode=WAL).",
+  "keywords": "database locked busy timeout concurrent write transaction deadlock lock contention",
+  "bad": "Connection A: BEGIN IMMEDIATE + UPDATE (not committed). Connection B: UPDATE orders SET status='y' WHERE id=2",
+  "fix": "Connection A: COMMIT. Connection B (timeout set): UPDATE orders SET status='y' WHERE id=2",
+  "bad_out": "ERROR: database is locked",
+  "fix_out": "OK: 1 row(s) affected"
+ }
+]
