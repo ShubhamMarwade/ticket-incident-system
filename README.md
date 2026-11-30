@@ -52,7 +52,7 @@ ticket-incident-system/
 Python 3.9 or newer.
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/ShubhamMarwade/ticket-incident-system
 cd ticket-incident-system
 python tickets.py init
 python tickets.py demo        # optional: load 21 sample tickets
